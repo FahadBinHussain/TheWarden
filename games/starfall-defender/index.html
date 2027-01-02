@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starfall Defender</title>
+<meta name="description" content="Retro space shooter with upgrades, bosses, sound, and three save slots. Drag to fly, auto-fire, earn coins.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Starfall Defender">
+<meta property="og:description" content="Retro space shooter with upgrades, bosses, sound, and three save slots.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Starfall Defender">
+<meta name="twitter:description" content="Retro space shooter with upgrades, bosses, sound, and three save slots.">
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:#05070f;color:#eef;margin:0;padding:16px}
+main{max-width:420px;margin:0 auto;background:#fff;color:#111;border-radius:16px;padding:14px}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+#hud{font-size:13px;margin-bottom:8px}
+canvas{width:100%;height:360px;background:#0b1026;border-radius:12px;display:block;touch-action:none}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+button{padding:10px 4px;border-radius:10px;border:none;color:#fff;font-weight:bold;font-size:12px;cursor:pointer}
+#upDmg{background:#e5484d}#upFire{background:#f76b15}#upLife{background:#30a46c}
+#saveBtn{background:#30a46c;padding:12px;font-size:14px}
+#termBtn{background:#e5484d;padding:12px;font-size:14px}
+#restart{width:100%;margin-top:8px;padding:14px;background:#6e56cf;font-size:16px}
+#slots{margin-top:10px;font-size:13px}
+.slot{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;padding:8px;border:1px solid #ddd;border-radius:10px}
+.slot button{padding:6px 10px;border-radius:8px}
+.slot .save{background:#30a46c}.slot .load{background:#6e56cf}.slot .del{background:#888}
+.note{font-size:12px;color:#555;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<div class="head"><b>Starfall Defender</b><span id="score">Score: 0</span></div>
+<div id="hud">Coins: 0 · Damage Lv1 · Fire Lv1 · Lives 3 · Boss at 100</div>
+<canvas id="game" width="300" height="360"></canvas>
+<div class="grid3">
+<button id="upDmg">Damage +<br>50 coins</button>
+<button id="upFire">Fire rate +<br>50 coins</button>
+<button id="upLife">Life +1<br>100 coins</button>
+</div>
+<div id="slots"></div>
+<div class="grid2">
+<button id="saveBtn">Save</button>
+<button id="termBtn">Terminate</button>
+</div>
+<button id="restart">▶ START</button>
+<div class="note">Save slots stay in this browser (localStorage), so they are still here when you come back to this page. Terminate saves to Slot 1 first, then stops the game.</div>
+</main>
+<script>
+(function(){
+var c=document.getElementById('game'),x=c.getContext('2d');
+var ship={x:150,y:320},bullets=[],enemies=[],particles=[],stars=[],score=0,coins=0,lives=3,dmg=1,fireLv=1,timer=null,frame=0,audio=null,boss=null,nextBoss=100,bossCount=0,shake=0;
+var KEY='starfall-defender-saves-v1';
+var saved={slots:[null,null,null],best:0};
+try{var raw=localStorage.getItem(KEY);if(raw){var parsed=JSON.parse(raw);if(parsed&&parsed.slots)saved=parsed;}}catch(e){}
+for(var i=0;i<90;i++)stars.push({x:Math.random()*300,y:Math.random()*360,z:0.3+Math.random()*1.7});
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(saved));}catch(e){}renderSlots();}
+function renderSlots(){
+var el=document.getElementById('slots');el.innerHTML='<b>Save slots</b>';
+saved.slots.forEach(function(s,i){
+var row=document.createElement('div');row.className='slot';
+var label=document.createElement('span');
+label.textContent='Slot '+(i+1)+': '+(s?('Score '+s.score+' · Coins '+s.coins+' · Lv'+s.dmg+'/'+s.fireLv+' · Lives '+s.lives+' · '+s.when):'empty');
+row.appendChild(label);
+var save=document.createElement('button');save.textContent='Save';save.className='save';
+save.onclick=function(){saveTo(i);};
+var load=document.createElement('button');load.textContent='Load';load.className='load';
+load.onclick=function(){loadFrom(i);};
+var del=document.createElement('button');del.textContent='Delete';del.className='del';
+del.onclick=function(){saved.slots[i]=null;persist();};
+row.appendChild(save);row.appendChild(load);row.appendChild(del);el.appendChild(row);
+});
+}
+function snapshot(){return {score:score,coins:coins,lives:lives,dmg:dmg,fireLv:fireLv,nextBoss:nextBoss,bossCount:bossCount,when:new Date().toLocaleString()};}
+function saveTo(i){saved.slots[i]=snapshot();if(score>saved.best)saved.best=score;persist();beep(760,0.15,'square',0.06);}
+function loadFrom(i){var s=saved.slots[i];if(!s)return;score=s.score;coins=s.coins;lives=s.lives;dmg=s.dmg;fireLv=s.fireLv;nextBoss=s.nextBoss;bossCount=s.bossCount;boss=null;enemies=[];bullets=[];draw();}
+function beep(f,d,t,v){if(!audio)return;try{var o=audio.createOscillator(),g=audio.createGain();o.type=t||'square';o.frequency.value=f;g.gain.setValueAtTime(v||0.05,audio.currentTime);g.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+d);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+d);}catch(e){}}
+function hud(){document.getElementById('score').textContent='Score: '+score;document.getElementById('hud').textContent='Coins: '+coins+' · Damage Lv'+dmg+' · Fire Lv'+fireLv+' · Lives '+lives+(boss?' · BOSS HP '+boss.hp:' · Boss at '+nextBoss);}
+function explode(px,py,col,n){for(var i=0;i<(n||18);i++)particles.push({x:px,y:py,vx:(Math.random()-0.5)*5,vy:(Math.random()-0.5)*5,life:24+Math.random()*16,col:col});}
+function drawShip(px,py,s,col,flip){
+x.save();x.globalAlpha=0.35;x.fillStyle='#000';x.beginPath();x.ellipse(px+5,py+16*s,20*s,6*s,0,0,Math.PI*2);x.fill();x.restore();
+x.save();x.translate(px,py);x.scale(s,flip?-s:s);
+var g=x.createLinearGradient(-16,0,16,0);g.addColorStop(0,'#0f5132');g.addColorStop(0.5,col);g.addColorStop(1,'#0f5132');
+x.fillStyle=g;x.shadowColor=col;x.shadowBlur=14;
+x.beginPath();x.moveTo(0,-22);x.lineTo(-18,15);x.lineTo(0,7);x.lineTo(18,15);x.closePath();x.fill();
+x.shadowBlur=0;
+var cg=x.createRadialGradient(-3,-7,1,0,-4,8);cg.addColorStop(0,'#fff');cg.addColorStop(1,'#7dd3fc');
+x.fillStyle=cg;x.beginPath();x.arc(0,-4,5,0,Math.PI*2);x.fill();
+x.restore();
+}
+function draw(){
+x.save();
+if(shake>0){x.translate((Math.random()-0.5)*shake,(Math.random()-0.5)*shake);shake*=0.85;if(shake<0.4)shake=0;}
+var bg=x.createRadialGradient(150,120,40,150,180,340);bg.addColorStop(0,'#1e2a5a');bg.addColorStop(0.55,'#0b1026');bg.addColorStop(1,'#05070f');
+x.fillStyle=bg;x.fillRect(-10,-10,320,380);
+for(var i=0;i<stars.length;i++){x.globalAlpha=0.35+stars[i].z/3;x.fillStyle='#fff';x.fillRect(stars[i].x,stars[i].y,stars[i].z,stars[i].z*2.2);}
+x.globalAlpha=1;
+var fog=x.createLinearGradient(0,240,0,360);fog.addColorStop(0,'rgba(120,140,255,0)');fog.addColorStop(1,'rgba(120,140,255,0.18)');
+x.fillStyle=fog;x.fillRect(0,240,300,120);
+for(var b=0;b<bullets.length;b++){x.save();x.shadowColor='#ffd60a';x.shadowBlur=12;x.fillStyle='#fff3bf';x.fillRect(bullets[b].x-2,bullets[b].y-9,4,12);x.restore();}
+for(var e=0;e<enemies.length;e++)drawShip(enemies[e].x,enemies[e].y,0.9,'#e5484d',true);
+if(boss){
+x.save();x.globalAlpha=0.4;x.fillStyle='#000';x.beginPath();x.ellipse(boss.x+8,boss.y+42,62,12,0,0,Math.PI*2);x.fill();x.restore();
+x.save();x.translate(boss.x,boss.y);
+var bg2=x.createLinearGradient(-60,0,60,0);bg2.addColorStop(0,'#4c1d95');bg2.addColorStop(0.5,'#a855f7');bg2.addColorStop(1,'#4c1d95');
+x.fillStyle=bg2;x.shadowColor='#a855f7';x.shadowBlur=24;
+x.beginPath();x.moveTo(0,44);x.lineTo(-60,-28);x.lineTo(60,-28);x.closePath();x.fill();
+x.shadowBlur=0;
+var cg2=x.createRadialGradient(-5,-5,2,0,0,16);cg2.addColorStop(0,'#fff');cg2.addColorStop(1,'#e5484d');
+x.fillStyle=cg2;x.beginPath();x.arc(0,0,13,0,Math.PI*2);x.fill();
+x.restore();
+x.fillStyle='rgba(0,0,0,0.55)';x.fillRect(28,8,244,12);
+x.fillStyle='#e5484d';x.fillRect(30,10,240*Math.max(0,boss.hp)/boss.maxHp,8);
+}
+drawShip(ship.x,ship.y,1,'#30a46c',false);
+if(timer&&frame%4<2){x.save();x.shadowColor='#f76b15';x.shadowBlur=16;x.fillStyle='#ffb020';x.beginPath();x.moveTo(ship.x-6,ship.y+14);x.lineTo(ship.x,ship.y+30+Math.random()*8);x.lineTo(ship.x+6,ship.y+14);x.closePath();x.fill();x.restore();}
+for(var p=0;p<particles.length;p++){x.save();x.globalAlpha=Math.max(0,particles[p].life/36);x.shadowColor=particles[p].col;x.shadowBlur=10;x.fillStyle=particles[p].col;x.beginPath();x.arc(particles[p].x,particles[p].y,2.6,0,Math.PI*2);x.fill();x.restore();}
+var vig=x.createRadialGradient(150,180,120,150,180,300);vig.addColorStop(0,'rgba(0,0,0,0)');vig.addColorStop(1,'rgba(0,0,0,0.45)');
+x.fillStyle=vig;x.fillRect(0,0,300,360);
+x.restore();
+hud();
+}
+function overlay(title,sub){draw();x.fillStyle='rgba(0,0,0,0.68)';x.fillRect(0,0,300,360);x.fillStyle='#fff';x.font='bold 26px sans-serif';x.textAlign='center';x.fillText(title,150,170);x.font='15px sans-serif';x.fillText(sub,150,198);}
+function gameOver(){clearInterval(timer);timer=null;document.getElementById('restart').textContent='▶ START AGAIN';beep(90,0.6,'sawtooth',0.12);explode(ship.x,ship.y,'#30a46c',36);overlay('Game Over','Score: '+score);}
+function tick(){
+frame++;
+for(var i=0;i<stars.length;i++){stars[i].y+=stars[i].z*1.6;if(stars[i].y>360){stars[i].y=0;stars[i].x=Math.random()*300;}}
+var rate=Math.max(3,11-fireLv);
+if(frame%rate===0){bullets.push({x:ship.x,y:ship.y-20});if(dmg>=3){bullets.push({x:ship.x-12,y:ship.y-10});bullets.push({x:ship.x+12,y:ship.y-10});}beep(880,0.06,'square',0.015);}
+if(!boss&&score>=nextBoss){bossCount++;var hp=40+bossCount*30;boss={x:150,y:60,hp:hp,maxHp:hp,t:0};nextBoss+=200;beep(140,0.5,'sawtooth',0.1);}
+if(!boss&&frame%45===0)enemies.push({x:20+Math.random()*260,y:-20,hp:1+Math.floor(score/200)});
+for(var b=0;b<bullets.length;b++)bullets[b].y-=7;
+bullets=bullets.filter(function(b){return b.y>-20});
+for(var e=0;e<enemies.length;e++)enemies[e].y+=2.5+score/600;
+enemies=enemies.filter(function(e){return e.y<390});
+if(boss){boss.t++;boss.x=150+Math.sin(boss.t/25)*90;if(boss.t%50===0)enemies.push({x:boss.x,y:boss.y+30,hp:1});}
+for(var p=particles.length-1;p>=0;p--){particles[p].x+=particles[p].vx;particles[p].y+=particles[p].vy;particles[p].life--;if(particles[p].life<=0)particles.splice(p,1);}
+for(var bi=bullets.length-1;bi>=0;bi--){
+var hit=false;
+if(boss&&Math.abs(bullets[bi].x-boss.x)<58&&Math.abs(bullets[bi].y-boss.y)<42){boss.hp-=dmg;hit=true;explode(bullets[bi].x,bullets[bi].y,'#a855f7',4);if(boss.hp<=0){explode(boss.x,boss.y,'#a855f7',60);shake=10;score+=100;coins+=100;boss=null;beep(120,0.7,'sawtooth',0.12);}}
+else for(var ei=enemies.length-1;ei>=0;ei--){
+if(Math.abs(bullets[bi].x-enemies[ei].x)<17&&Math.abs(bullets[bi].y-enemies[ei].y)<19){enemies[ei].hp-=dmg;hit=true;if(enemies[ei].hp<=0){explode(enemies[ei].x,enemies[ei].y,'#e5484d',20);enemies.splice(ei,1);score+=10;coins+=5;beep(180,0.15,'sawtooth',0.06);}break;}
+}
+if(hit)bullets.splice(bi,1);
+}
+for(var k=0;k<enemies.length;k++){
+if(Math.abs(enemies[k].x-ship.x)<25&&Math.abs(enemies[k].y-ship.y)<29){
+explode(enemies[k].x,enemies[k].y,'#f76b15',26);shake=8;enemies.splice(k,1);lives--;beep(110,0.4,'sawtooth',0.1);
+if(lives<=0){gameOver();return;}
+break;
+}}
+draw();
+}
+function start(){
+try{if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();}catch(e){}
+document.getElementById('restart').textContent='Restart';
+ship={x:150,y:320};bullets=[];enemies=[];particles=[];score=0;coins=0;lives=3;dmg=1;fireLv=1;frame=0;boss=null;nextBoss=100;bossCount=0;shake=0;
+if(timer)clearInterval(timer);timer=setInterval(tick,30);draw();
+}
+function move(e){var r=c.getBoundingClientRect();ship.x=(e.clientX-r.left)/r.width*300;ship.y=(e.clientY-r.top)/r.height*360;}
+c.addEventListener('pointermove',move);
+c.addEventListener('pointerdown',function(e){move(e);if(!timer)start();});
+document.getElementById('restart').addEventListener('click',start);
+document.getElementById('saveBtn').onclick=function(){saveTo(0);};
+document.getElementById('termBtn').onclick=function(){saveTo(0);if(timer)clearInterval(timer);timer=null;document.getElementById('restart').textContent='▶ START';overlay('Saved + Terminated','Slot 1 saved');};
+document.getElementById('upDmg').onclick=function(){if(coins>=50){coins-=50;dmg++;beep(660,0.15,'square',0.06);hud();}};
+document.getElementById('upFire').onclick=function(){if(coins>=50){coins-=50;fireLv++;beep(660,0.15,'square',0.06);hud();}};
+document.getElementById('upLife').onclick=function(){if(coins>=100){coins-=100;lives++;beep(660,0.15,'square',0.06);hud();}};
+console.log('%c★ Starfall Defender','color:#a855f7;font-size:16px');console.log('FahadBinHussain - https://github.com/FahadBinHussain/TheWarden');
+draw();renderSlots();
+})();
+</script>
+</body>
+</html>
